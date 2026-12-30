@@ -17,11 +17,13 @@ if (!key) { console.error('Set EVENTPICS_API_KEY first.'); process.exit(1); }
 const args = process.argv.slice(2);
 const option = (name) => { const i = args.indexOf(name); return i >= 0 ? args.splice(i, 2)[1] : undefined; };
 
+const megabytes = (bytes) => (bytes == null ? 'unknown' : `${Math.floor(bytes / 1024 / 1024)} MB`);
+
 async function listEvents() {
   const res = await fetch(`${API}/geteventsandalbums`, { headers: { Authorization: `Bearer ${key}` } });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   for (const event of (await res.json()).events) {
-    console.log(`${event.linkId}  ${event.title}`);
+    console.log(`${event.linkId}  ${event.title}  (free: ${megabytes(event.freeBytes)})`);
     for (const album of event.albums ?? []) console.log(`    album ${album.id}  ${album.title}`);
   }
 }
@@ -33,12 +35,16 @@ async function upload(linkId, albumId, path) {
   const res = await fetch(`${API}/getuploadurl`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const { uploadUrl, mediaUrl } = await res.json();
+  const answer = await res.json();
+  if (answer.code === 'storage-full') {
+    throw new Error(`Storage full, ${megabytes(answer.freeBytes)} left. Keep ${path} and try again later.`);
+  }
+  if (!res.ok) throw new Error(`HTTP ${res.status}: ${answer.error}`);
+  const { uploadUrl, mediaUrl, freeBytes } = answer;
   const type = TYPES[extname(path).toLowerCase()] ?? 'application/octet-stream';
   const put = await fetch(uploadUrl, { method: 'PUT', headers: { 'Content-Type': type }, body: await readFile(path) });
   if (!put.ok) throw new Error(`Upload failed: HTTP ${put.status}`);
-  console.log(`${path} -> ${mediaUrl}`);
+  console.log(`${path} -> ${mediaUrl}  (free: ${megabytes(freeBytes)})`);
 }
 
 if (args.includes('--list')) {

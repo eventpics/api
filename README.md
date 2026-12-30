@@ -15,6 +15,18 @@ The response also gives you `mediaUrl`, a short page for this one photo that fit
 
 Maximum file size: 95 MB.
 
+## Storage
+
+Both endpoints tell you how much storage the event has left, in bytes: `freeBytes` is part of every event in the list, and of the answer to `getuploadurl`, where it already includes the file you announced with `fileSize`. `null` means it could not be determined right now.
+
+If the file no longer fits, `getuploadurl` answers with status 403 and no `uploadUrl`:
+
+```json
+{ "error": "Storage of this event is full.", "code": "storage-full", "freeBytes": 1200000 }
+```
+
+Keep the file and try again later: it works again once the host has freed storage or upgraded. A 403 without `code` means that the API key is invalid or disabled, or that the event belongs to another account.
+
 ## Files
 
 | File | Content |

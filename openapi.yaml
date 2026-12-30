@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: EventPics API
-  version: 1.0.0
+  version: 1.1.0
   description: |
     API for uploading photos to EventPics albums programmatically.
 
@@ -45,11 +45,19 @@ components:
         linkId:
           type: string
           description: Public link identifier of the event
+        freeBytes:
+          type: [integer, 'null']
+          format: int64
+          minimum: 0
+          description: >-
+            Free storage of this event in bytes, never below 0. It can differ
+            between events, because an Event Pass has its own storage. null
+            means it could not be determined right now.
         albums:
           type: array
           items:
             $ref: '#/components/schemas/Album'
-      required: [title, linkId]
+      required: [title, linkId, freeBytes, albums]
     GetEventsAndAlbumsResponse:
       type: object
       properties:
@@ -62,6 +70,7 @@ components:
         events:
           - title: Summer Party
             linkId: abcd1234
+            freeBytes: 314572800
             albums:
               - id: a1
                 title: Photo booth
@@ -79,7 +88,10 @@ components:
         fileSize:
           type: integer
           format: int64
-          description: Optional file size in bytes. Maximum file size is 95 MB.
+          description: >-
+            File size in bytes. Maximum file size is 95 MB. Optional, but
+            recommended: with it the API checks whether this file still fits into
+            the event's storage, and freeBytes in the response includes it.
         takenAt:
           type: integer
           format: int64
@@ -92,6 +104,7 @@ components:
         apiKey: YOUR_API_KEY
         linkId: abcd1234
         fileName: photo.jpg
+        fileSize: 4194304
         takenAt: 1736700000000
         albumId: a1
     GetUploadUrlResponse:
@@ -115,21 +128,49 @@ components:
           description: >-
             The file itself on the media CDN, for programs. Cached and served
             without going through the API. Works once the PUT has succeeded.
-      required: [uploadUrl, mediaUrl, downloadUrl]
+        freeBytes:
+          type: [integer, 'null']
+          format: int64
+          minimum: 0
+          description: >-
+            Free storage of the event in bytes after this file (without fileSize
+            in the request: before it). Approximate while others upload at the
+            same time. null means it could not be determined right now.
+      required: [uploadUrl, mediaUrl, downloadUrl, freeBytes]
       example:
         uploadUrl: https://media.event.pics/62988d1d9fa03ef8f86597c3bbd93ba3c5c4e325d83ea440901c803fec89dfc6/1789071990000o?X-Amz-Algorithm=AWS4-HMAC-SHA256&...
         mediaUrl: https://event.pics/m/ye8Itau4wi6Vbj1DydRiWw08q7v4
         downloadUrl: https://media.event.pics/62988d1d9fa03ef8f86597c3bbd93ba3c5c4e325d83ea440901c803fec89dfc6/1789071999558o
+        freeBytes: 310378496
     Error:
       type: object
       properties:
+        error:
+          type: string
+          description: Message in English, for people
+      required: [error]
+      example:
+        error: Missing parameters.
+    StorageFullError:
+      type: object
+      properties:
+        error:
+          type: string
+          description: Message in English, for people
         code:
           type: string
-        message:
-          type: string
-        details:
-          nullable: true
-      required: [code, message]
+          const: storage-full
+          description: Fixed value for programs
+        freeBytes:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Storage that is still free in this event, in bytes
+      required: [error, code, freeBytes]
+      example:
+        error: Storage of this event is full.
+        code: storage-full
+        freeBytes: 1200000
 paths:
   /geteventsandalbums:
     get:
@@ -146,14 +187,18 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/GetEventsAndAlbumsResponse'
-        '401':
-          description: Unauthorized
+        '400':
+          description: API key missing
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
         '403':
-          description: 'Invalid API key. Body: {"error": "Invalid API Key."}'
+          description: API key invalid or disabled
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '429':
           description: Too Many Requests
         '500':
@@ -162,6 +207,8 @@ paths:
     post:
       tags: [Upload]
       summary: Request upload URL
+      # The key goes in the JSON body (apiKey), not in a header.
+      security: []
       description: |
         Creates a pre‑signed `uploadUrl` for the upload (PUT). Maximum file size: 95 MB.
         Note: The URL is valid for 30 minutes (1800s) and the `Content-Type` used in the PUT must match the signature.
@@ -179,13 +226,24 @@ paths:
               schema:
                 $ref: '#/components/schemas/GetUploadUrlResponse'
         '400':
-          description: Bad Request
+          description: Parameter missing, file format not supported or file too large
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-        '401':
-          description: Unauthorized
+        '403':
+          description: |
+            Two cases, told apart by `code`:
+            - `code` is `storage-full`: the event's storage is full, or this file no longer fits. There is no `uploadUrl`. Keep the file and try again later; it works again once the host has freed storage or upgraded.
+            - no `code`: the API key is invalid or disabled, or the event belongs to another account.
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/StorageFullError'
+                  - $ref: '#/components/schemas/Error'
+        '404':
+          description: No event with this `linkId`
           content:
             application/json:
               schema:

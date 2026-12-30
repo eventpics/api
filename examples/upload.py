@@ -26,10 +26,14 @@ def request(method, url, data=None, headers=None):
         return json.loads(body) if body else None
 
 
+def megabytes(count):
+    return "unknown" if count is None else "%d MB" % (count // (1024 * 1024))
+
+
 def list_events(key):
     data = request("GET", API + "/geteventsandalbums", headers={"Authorization": "Bearer " + key})
     for event in data["events"]:
-        print("%s  %s" % (event["linkId"], event["title"]))
+        print("%s  %s  (free: %s)" % (event["linkId"], event["title"], megabytes(event.get("freeBytes"))))
         for album in event.get("albums", []):
             print("    album %s  %s" % (album["id"], album["title"]))
 
@@ -49,7 +53,7 @@ def upload(key, link_id, album_id, path):
     content_type = mimetypes.guess_type(path)[0] or "application/octet-stream"
     with open(path, "rb") as handle:
         request("PUT", urls["uploadUrl"], data=handle.read(), headers={"Content-Type": content_type})
-    print("%s -> %s" % (path, urls["mediaUrl"]))
+    print("%s -> %s  (free: %s)" % (path, urls["mediaUrl"], megabytes(urls.get("freeBytes"))))
 
 
 def main():
@@ -75,7 +79,14 @@ def run():
     try:
         main()
     except urllib.error.HTTPError as error:
-        sys.exit("HTTP %d: %s" % (error.code, error.read().decode("utf-8", "replace")[:200]))
+        text = error.read().decode("utf-8", "replace")
+        try:
+            answer = json.loads(text)
+        except ValueError:
+            answer = {}
+        if isinstance(answer, dict) and answer.get("code") == "storage-full":
+            sys.exit("Storage full, %s left. Keep the file and try again later." % megabytes(answer.get("freeBytes")))
+        sys.exit("HTTP %d: %s" % (error.code, text[:200]))
 
 
 if __name__ == "__main__":

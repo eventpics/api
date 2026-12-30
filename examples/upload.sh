@@ -23,8 +23,16 @@ BODY="$(jq -n --arg key "$EVENTPICS_API_KEY" --arg link "$LINK_ID" --arg name "$
   --arg album "$ALBUM_ID" --argjson size "$(wc -c < "$FILE" | tr -d ' ')" \
   '{apiKey: $key, linkId: $link, fileName: $name, fileSize: $size} + (if $album == "" then {} else {albumId: $album} end)')"
 
-RESPONSE="$(curl -fsS -X POST -H "Content-Type: application/json" -d "$BODY" "$API/getuploadurl")"
-UPLOAD_URL="$(echo "$RESPONSE" | jq -r .uploadUrl)"
+RESPONSE="$(curl -sS -X POST -H "Content-Type: application/json" -d "$BODY" "$API/getuploadurl")"
+if [ "$(echo "$RESPONSE" | jq -r '.code // empty')" = "storage-full" ]; then
+  echo "Storage full, $(echo "$RESPONSE" | jq -r .freeBytes) bytes left. Keep the file and try again later." >&2
+  exit 1
+fi
+UPLOAD_URL="$(echo "$RESPONSE" | jq -r '.uploadUrl // empty')"
+if [ -z "$UPLOAD_URL" ]; then
+  echo "Request failed: $RESPONSE" >&2
+  exit 1
+fi
 
 curl -fsS -X PUT -H "Content-Type: $TYPE" --data-binary "@$FILE" "$UPLOAD_URL"
 echo "$FILE -> $(echo "$RESPONSE" | jq -r .mediaUrl)"
